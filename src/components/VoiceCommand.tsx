@@ -41,6 +41,7 @@ export default function VoiceCommand({
   
   // Ref for the SpeechRecognition instance
   const recognitionRef = React.useRef<any>(null);
+  const shouldListenRef = React.useRef<boolean>(false);
 
   React.useEffect(() => {
     // Check SpeechRecognition compatibility
@@ -65,19 +66,33 @@ export default function VoiceCommand({
       console.error('Speech error', event);
       if (event.error === 'not-allowed') {
         setErrorMsg('Izin mikrofon ditolak atau diblokir oleh iFrame. Harap buka di tab baru atau berikan izin.');
+        shouldListenRef.current = false;
+        setIsListening(false);
+      } else if (event.error === 'aborted') {
+        // Ignored when explicitly cancelled/aborted
       } else {
-        setErrorMsg(`Masalah suara: ${event.error}`);
+        // Show non-fatal issue and try to keep listening if shouldListenRef.current is true
+        console.warn(`Masalah suara: ${event.error}`);
       }
-      setIsListening(false);
     };
 
     rec.onend = () => {
-      setIsListening(false);
+      if (shouldListenRef.current) {
+        try {
+          rec.start();
+        } catch (e) {
+          console.error('Gagal me-restart speech recognition:', e);
+          setIsListening(false);
+        }
+      } else {
+        setIsListening(false);
+      }
     };
 
     rec.onresult = (event: any) => {
-      const resultIndex = event.resultIndex;
-      const speechResult = event.results[resultIndex][0].transcript.toLowerCase().trim();
+      if (!event.results || event.results.length === 0) return;
+      // Always get the absolute latest transcript fragment
+      const speechResult = event.results[event.results.length - 1][0].transcript;
       setTranscript(speechResult);
       processCommand(speechResult);
     };
@@ -85,6 +100,7 @@ export default function VoiceCommand({
     recognitionRef.current = rec;
 
     return () => {
+      shouldListenRef.current = false;
       if (recognitionRef.current) {
         recognitionRef.current.abort();
       }
@@ -98,91 +114,106 @@ export default function VoiceCommand({
     }
 
     if (isListening) {
+      shouldListenRef.current = false;
       recognitionRef.current.stop();
       setIsListening(false);
     } else {
+      shouldListenRef.current = true;
       try {
         recognitionRef.current.start();
+        setIsListening(true);
       } catch (e) {
         console.error(e);
       }
     }
   };
 
-  // Maps Indonesian vocal commands to relay triggers (normalized search)
+  // Maps Indonesian vocal commands to relay triggers (normalized search with synonym supports)
   const processCommand = (text: string) => {
-    onAddLog({ type: 'speech', message: `Mendeteksi ucapan: "${text}"` });
+    const cleanText = text.toLowerCase().trim().replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "");
+    onAddLog({ type: 'speech', message: `Mendeteksi ucapan: "${cleanText}"` });
     let matched = false;
 
-    // 1. Lampu Satu
-    if (text.includes('nyalakan lampu satu') || text.includes('nyalakan lampu 1')) {
-      onToggleRelay(1, true);
-      setLastAction('Menyalakan Lampu Satu (Pin 5)');
-      matched = true;
-    } else if (text.includes('matikan lampu satu') || text.includes('matikan lampu 1')) {
-      onToggleRelay(1, false);
-      setLastAction('Mematikan Lampu Satu (Pin 5)');
-      matched = true;
+    // Helper to evaluate text matches
+    const hasAny = (keywords: string[]) => keywords.some(k => cleanText.includes(k));
+
+    // Common ON synonyms
+    const isTurnOn = hasAny(['nyalakan', 'hidupkan', 'aktifkan', 'on', 'hidup', 'nyala', 'buka', 'jalankan', 'mulai', 'start']);
+    // Common OFF synonyms
+    const isTurnOff = hasAny(['matikan', 'padamkan', 'nonaktifkan', 'off', 'mati', 'tutup', 'henti', 'stop']);
+
+    // 1. All Relays (Semua Lampu)
+    if (hasAny(['semua lampu', 'semua relay', 'semua saklar', 'semua pin'])) {
+      if (isTurnOn) {
+        onAllOn();
+        setLastAction('Menyalakan Semua Lampu');
+        matched = true;
+      } else if (isTurnOff) {
+        onAllOff();
+        setLastAction('Mematikan Semua Lampu');
+        matched = true;
+      }
     }
-    // 2. Lampu Dua
-    else if (text.includes('nyalakan lampu dua') || text.includes('nyalakan lampu 2')) {
-      onToggleRelay(2, true);
-      setLastAction('Menyalakan Lampu Dua (Pin 19)');
-      matched = true;
-    } else if (text.includes('matikan lampu dua') || text.includes('matikan lampu 2')) {
-      onToggleRelay(2, false);
-      setLastAction('Mematikan Lampu Dua (Pin 19)');
-      matched = true;
+    // 2. Sequence (Variasi / Urutan)
+    else if (hasAny(['variasi', 'sequence', 'urutan', 'sekuens'])) {
+      if (isTurnOff) {
+        onStopSequence();
+        setLastAction('Menghentikan Sequence Relay');
+        matched = true;
+      } else if (isTurnOn || hasAny(['jalan', 'putar'])) {
+        if (hasAny(['satu', '1', 'maju', 'pertama'])) {
+          onStartSequence(1, 250);
+          setLastAction('Memulai Sequence 1 (Maju, Jeda 250ms)');
+          matched = true;
+        } else if (hasAny(['dua', ' 2', 'mundur', 'kedua'])) {
+          onStartSequence(2, 250);
+          setLastAction('Memulai Sequence 2 (Mundur, Jeda 250ms)');
+          matched = true;
+        }
+      }
     }
-    // 3. Lampu Tiga
-    else if (text.includes('nyalakan lampu tiga') || text.includes('nyalakan lampu 3')) {
-      onToggleRelay(3, true);
-      setLastAction('Menyalakan Lampu Tiga (Pin 18)');
-      matched = true;
-    } else if (text.includes('matikan lampu tiga') || text.includes('matikan lampu 3')) {
-      onToggleRelay(3, false);
-      setLastAction('Mematikan Lampu Tiga (Pin 18)');
-      matched = true;
-    }
-    // 4. Lampu Empat
-    else if (text.includes('nyalakan lampu empat') || text.includes('nyalakan lampu 4')) {
-      onToggleRelay(4, true);
-      setLastAction('Menyalakan Lampu Empat (Pin 23)');
-      matched = true;
-    } else if (text.includes('matikan lampu empat') || text.includes('matikan lampu 4')) {
-      onToggleRelay(4, false);
-      setLastAction('Mematikan Lampu Empat (Pin 23)');
-      matched = true;
-    }
-    // 5. Variasi Satu / Sequence 1
-    else if (text.includes('nyalakan variasi satu')) {
-      onStartSequence(1, 250);
-      setLastAction('Memulai Sequence 1 (Maju, Jeda 250ms)');
-      matched = true;
-    }
-    // 6. Matikan variasi (stop sequence)
-    else if (text.includes('matikan variasi') || text.includes('hentikan variasi') || text.includes('stop variasi')) {
-      onStopSequence();
-      setLastAction('Menghentikan Sequence Relay');
-      matched = true;
-    }
-    // 7. Semua Lampu ON
-    else if (text.includes('nyalakan semua lampu') || text.includes('nyalakan semua') || text.includes('aktifkan semua')) {
-      onAllOn();
-      setLastAction('Menyalakan Semua Lampu');
-      matched = true;
-    }
-    // 8. Semua Lampu OFF
-    else if (text.includes('matikan semua lampu') || text.includes('matikan semua') || text.includes('matikan lampu semua')) {
-      onAllOff();
-      setLastAction('Mematikan Semua Lampu');
-      matched = true;
+    // 3. Individual Relay Buttons
+    else {
+      // Find index
+      let idx: 1 | 2 | 3 | 4 | null = null;
+      let label = '';
+      let pin = '';
+
+      if (hasAny(['satu', ' 1', 'lampu1', 'relay1'])) {
+        idx = 1;
+        label = 'Lampu Satu';
+        pin = 'Pin 5';
+      } else if (hasAny(['dua', ' 2', 'lampu2', 'relay2'])) {
+        idx = 2;
+        label = 'Lampu Dua';
+        pin = 'Pin 19';
+      } else if (hasAny(['tiga', ' 3', 'lampu3', 'relay3'])) {
+        idx = 3;
+        label = 'Lampu Tiga';
+        pin = 'Pin 18';
+      } else if (hasAny(['empat', ' 4', 'lampu4', 'relay4'])) {
+        idx = 4;
+        label = 'Lampu Empat';
+        pin = 'Pin 23';
+      }
+
+      if (idx !== null) {
+        if (isTurnOn) {
+          onToggleRelay(idx, true);
+          setLastAction(`Menyalakan ${label} (${pin})`);
+          matched = true;
+        } else if (isTurnOff) {
+          onToggleRelay(idx, false);
+          setLastAction(`Mematikan ${label} (${pin})`);
+          matched = true;
+        }
+      }
     }
 
     if (matched) {
-      onAddLog({ type: 'success', message: `Sinyal suara berhasil dilewati: [${text}] -> Melakukan Tindakan!` });
+      onAddLog({ type: 'success', message: `Sinyal suara berhasil dicocokkan: [${cleanText}] -> Tindakan Terkirim!` });
     } else {
-      onAddLog({ type: 'warning', message: `Suara dipahami but tidak sesuai perintah: "${text}"` });
+      onAddLog({ type: 'warning', message: `Suara dipahami tetapi tidak cocok dengan format perintah: "${cleanText}"` });
     }
   };
 
