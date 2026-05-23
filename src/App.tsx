@@ -22,6 +22,15 @@ const INITIAL_SEQUENCE: SequenceState = {
   subStep: 0
 };
 
+const normalizeIp = (ip: string) => {
+  const trimmed = ip.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `http://${trimmed}`;
+};
+
 export default function App() {
   // 1. CONFIG STATE
   const [config, setConfig] = React.useState<ConnectionConfig>(() => {
@@ -115,7 +124,7 @@ export default function App() {
         try {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 2000);
-          const response = await fetch(`${config.ipAddress}/state`, {
+          const response = await fetch(`${normalizeIp(config.ipAddress)}/state`, {
             signal: controller.signal,
             mode: 'cors'
           });
@@ -257,7 +266,7 @@ export default function App() {
 
     if (config.useDirectIp && config.status === 'connected') {
       try {
-        const response = await fetch(`${config.ipAddress}/control?relay=${id}&state=${target ? 'on' : 'off'}`, {
+        const response = await fetch(`${normalizeIp(config.ipAddress)}/control?relay=${id}&state=${target ? 'on' : 'off'}`, {
           mode: 'cors'
         });
         if (response.ok) {
@@ -287,7 +296,7 @@ export default function App() {
 
     if (config.useDirectIp && config.status === 'connected') {
       try {
-        const response = await fetch(`${config.ipAddress}/all?state=${on ? 'on' : 'off'}`, {
+        const response = await fetch(`${normalizeIp(config.ipAddress)}/all?state=${on ? 'on' : 'off'}`, {
           mode: 'cors'
         });
         if (response.ok) {
@@ -314,7 +323,7 @@ export default function App() {
 
     if (config.useDirectIp && config.status === 'connected') {
       try {
-        const response = await fetch(`${config.ipAddress}/sequence?command=start&variant=${variant}&delay=${delayMs}`, {
+        const response = await fetch(`${normalizeIp(config.ipAddress)}/sequence?command=start&variant=${variant}&delay=${delayMs}`, {
           mode: 'cors'
         });
         if (response.ok) {
@@ -356,7 +365,7 @@ export default function App() {
     
     if (config.useDirectIp && config.status === 'connected') {
       try {
-        const response = await fetch(`${config.ipAddress}/sequence?command=stop`, {
+        const response = await fetch(`${normalizeIp(config.ipAddress)}/sequence?command=stop`, {
           mode: 'cors'
         });
         if (response.ok) {

@@ -11,11 +11,24 @@ interface EspConfigProps {
 export default function EspConfig({ config, onChange, onAddLog }: EspConfigProps) {
   const [testing, setTesting] = React.useState(false);
 
+  const normalizeIp = (ip: string) => {
+    const trimmed = ip.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    return `http://${trimmed}`;
+  };
+
   const testConnection = async () => {
+    const formattedIp = normalizeIp(config.ipAddress);
+    // Sync direct formatted state back
+    onChange({ ...config, ipAddress: formattedIp, status: 'idle' });
+
     setTesting(true);
     onAddLog({
       type: 'info',
-      message: `Menguji koneksi ke tingkat IP ESP32: ${config.ipAddress}...`
+      message: `Menguji koneksi ke tingkat IP ESP32: ${formattedIp}...`
     });
 
     try {
@@ -24,24 +37,30 @@ export default function EspConfig({ config, onChange, onAddLog }: EspConfigProps
       const timeoutId = setTimeout(() => controller.abort(), 3500);
 
       // We append a simple standard endpoint block
-      const response = await fetch(`${config.ipAddress}/state`, {
+      const response = await fetch(`${formattedIp}/state`, {
         signal: controller.signal,
         mode: 'cors'
       });
       clearTimeout(timeoutId);
 
       if (response.ok) {
-        onChange({ ...config, status: 'connected', lastError: undefined });
+        onChange({ ...config, ipAddress: formattedIp, status: 'connected', lastError: undefined });
         onAddLog({
           type: 'success',
-          message: `Berhasil terhubung ke ESP32 secara langsung di ${config.ipAddress}!`
+          message: `Berhasil terhubung ke ESP32 secara langsung di ${formattedIp}!`
         });
       } else {
         throw new Error(`Koneksi HTTP ditolak dengan status: ${response.status}`);
       }
     } catch (err: any) {
-      const errMsg = err.name === 'AbortError' ? 'Koneksi Timeout (ESP32 tidak merespon)' : err.message;
-      onChange({ ...config, status: 'error', lastError: errMsg });
+      let errMsg = err.name === 'AbortError' ? 'Koneksi Timeout (ESP32 tidak merespon)' : err.message;
+      
+      // If we are on HTTPS and it failed with a fetch error, it could be mixed content restriction
+      if (window.location.protocol === 'https:' && formattedIp.startsWith('http://') && (err.name === 'TypeError' || err.message?.includes('failed to fetch') || err.message?.includes('Failed to fetch'))) {
+        errMsg = `Blocked: Mixed Content (Browser melarang request HTTP lokal dari halaman HTTPS)`;
+      }
+
+      onChange({ ...config, ipAddress: formattedIp, status: 'error', lastError: errMsg });
       onAddLog({
         type: 'warning',
         message: `Gagal Direct IP: ${errMsg}. Beralih ke Mode Simulator.`
@@ -112,6 +131,12 @@ export default function EspConfig({ config, onChange, onAddLog }: EspConfigProps
                   placeholder="Contoh: http://192.168.1.100"
                   value={config.ipAddress}
                   onChange={(e) => onChange({ ...config, ipAddress: e.target.value, status: 'idle' })}
+                  onBlur={() => {
+                    const formatted = normalizeIp(config.ipAddress);
+                    if (formatted !== config.ipAddress) {
+                      onChange({ ...config, ipAddress: formatted, status: 'idle' });
+                    }
+                  }}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-slate-200 font-mono text-sm focus:outline-none focus:border-blue-500 transition-colors"
                 />
                 <span className="absolute right-3 top-3 text-xs text-slate-500 font-mono">
@@ -190,6 +215,23 @@ export default function EspConfig({ config, onChange, onAddLog }: EspConfigProps
                   <p className="text-xs text-slate-400 mt-1">
                     Silakan periksa apakah laptop/HP Anda berada dalam **satu jaringan WiFi** yang sama dengan ESP32 (<code className="text-slate-300">"Kocakk"</code>), atau gunakan kode Arduino di bawah yang sudah mendukung Access-Control CORS.
                   </p>
+
+                  <div className="mt-3 p-3.5 bg-cyan-950/40 border border-cyan-500/20 rounded-xl text-xs text-cyan-300 space-y-1.5 font-sans leading-relaxed">
+                    <p className="font-bold uppercase tracking-wider text-[10px] text-cyan-400 flex items-center gap-1.5">
+                      <span className="flex h-1.5 w-1.5 rounded-full bg-cyan-400 animate-ping" />
+                      Tips Keamanan Browser (Mengatasi Blocked Mixed Content):
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      Karena dashboard ini berjalan di alamat web aman (<code className="text-white">HTTPS</code>) sedangkan ESP32 berjalan di jaringan lokal Anda (<code className="text-white">HTTP</code>), browser Anda secara default akan memblokir request karena alasan keamanan. Ikuti cara berikut untuk mengizinkannya:
+                    </p>
+                    <ul className="list-decimal pl-4 text-[11px] text-slate-300 space-y-1 mt-1">
+                      <li>Klik ikon <strong>"Lock" / "Setelan / Tune"</strong> di baris alamat URL browser (samping kiri alamat <code className="text-white">liard-chi.vercel.app</code> atau <code className="text-white">run.app</code>).</li>
+                      <li>Pilih menu <strong>Setelan Situs / Site Settings</strong>.</li>
+                      <li>Temukan baris bernama <strong>Konten tidak aman / Insecure content</strong>.</li>
+                      <li>Ganti nilai dari Blokir (Bawaan) menjadi <strong>Izinkan / Allow</strong>.</li>
+                      <li>Muat ulang (Refresh) halaman web ini, dan silakan klik tombol <strong>Uji Hubungan IP</strong> kembali!</li>
+                    </ul>
+                  </div>
                 </div>
               </>
             )}

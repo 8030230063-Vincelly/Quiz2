@@ -30,7 +30,11 @@ const char* password = "11223344";
 #define BOTtoken "8824526426:AAF7qQHElLDsfHkv0bY_cJDgsv33YGxG73U"
 #define CHAT_ID  "8895326060"
 
-const int RELAY_PIN[4] = {5, 19, 18, 23};
+#ifdef ESP32
+  const int RELAY_PIN[4] = {5, 19, 18, 23}; // Pin GPIO ESP32 (D5, D19, D18, D23)
+#else
+  const int RELAY_PIN[4] = {5, 4, 14, 12};   // Pin GPIO ESP8266 (D1, D2, D5, D6)
+#endif
 #define DHTPIN  4
 #define DHTTYPE DHT11
 
@@ -55,6 +59,7 @@ DHT dht(DHTPIN, DHTTYPE);
 bool relayState[4]       = {false, false, false, false};
 unsigned long lastBotRan = 0;
 const int BOT_DELAY      = 1000;
+unsigned long lastWebServerActive = 0;
 
 // ── Sequence State ───────────────────────────────────────────
 int  seqState     = 0;          // 0=idle | 1=tunggu delay | 2=running
@@ -83,6 +88,7 @@ void allOff() {
 //   HTTP REST API HANDLERS (With CORS enabled!)
 // ============================================================
 void sendCORSHeaders() {
+  lastWebServerActive = millis();
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   server.sendHeader("Access-Control-Allow-Headers", "*");
@@ -408,13 +414,17 @@ void loop() {
   tickSequence();     // Engine Sequence
   server.handleClient(); // Web Server listener
 
-  if (millis() > lastBotRan + BOT_DELAY) {
-    int n = bot.getUpdates(bot.last_message_received + 1);
-    while (n) { 
-      handleNewMessages(n); 
-      n = bot.getUpdates(bot.last_message_received + 1); 
+  // Hanya jalankan pembaruan Telegram Bot jikalau tidak ada aktivitas REST API Web lokal dalam 8 detik terakhir.
+  // Ini menghindari overhead koneksi SSL Telegram yang memblokir respon real-time panel GUI Web!
+  if (millis() - lastWebServerActive > 8000) {
+    if (millis() > lastBotRan + BOT_DELAY) {
+      int n = bot.getUpdates(bot.last_message_received + 1);
+      while (n) { 
+        handleNewMessages(n); 
+        n = bot.getUpdates(bot.last_message_received + 1); 
+      }
+      lastBotRan = millis();
     }
-    lastBotRan = millis();
   }
 }`;
 
