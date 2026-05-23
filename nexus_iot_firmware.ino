@@ -4,6 +4,7 @@
   ====================================================================
   Mendukung kontrol ganda via Telegram Bot dan HTTP Get Request langsung
   dari Web Interface (Mengurangi delay hingga <50ms!).
+  + Notifikasi Online/Offline otomatis ke Telegram
 */
 
 #ifdef ESP32
@@ -19,20 +20,15 @@
 #include <DHT.h>
 
 // ================== CONFIG WIFI & CREDENTIALS ==================
-// Silakan sesuaikan nama WiFi, sandi, serta token Telegram Anda di sini:
 const char* ssid     = "Kocakk";
 const char* password = "11223344";
 #define BOTtoken "8824526426:AAF7qQHElLDsfHkv0bY_cJDgsv33YGxG73U"
 #define CHAT_ID  "8895326060"
 
-// ================== PIN MAPPING & ACTIVATION ==================
-// Urutan Relay: Lampu 1, Lampu 2, Lampu 3 (Kipas), Lampu 4 (Exhaust)
-const int RELAY_PIN[4] = {5, 19, 18, 23}; 
+const int RELAY_PIN[4] = {5, 19, 18, 23};
 #define DHTPIN  4
 #define DHTTYPE DHT11
 
-// Konfigurasi Trigger Relay (Active-LOW vs Active-HIGH)
-// Modul relay Arduino rata-rata bertipe Active-LOW (LOW = ON, HIGH = OFF)
 #define RELAY_ON  LOW
 #define RELAY_OFF HIGH
 
@@ -54,7 +50,14 @@ DHT dht(DHTPIN, DHTTYPE);
 bool relayState[4]       = {false, false, false, false};
 unsigned long lastBotRan = 0;
 const int BOT_DELAY      = 1000;
-unsigned long lastWebServerActive = 0;
+
+// ── Notifikasi Online/Offline ─────────────────────────────────
+bool notifOnlineSent     = false;   // flag agar hanya kirim 1x saat boot
+bool wifiWasConnected    = false;   // tracking status WiFi sebelumnya
+
+// ── Reconnect WiFi ────────────────────────────────────────────
+unsigned long lastWifiCheck  = 0;
+const unsigned long WIFI_CHECK_INTERVAL = 5000; // cek tiap 5 detik
 
 // ── Sequence State ───────────────────────────────────────────
 int  seqState     = 0;          // 0=idle | 1=tunggu delay | 2=running
@@ -73,12 +76,6 @@ const int SEQ2[4] = {3, 2, 1, 0};  // 4→3→2→1
 void setRelay(int idx, bool on) {
   relayState[idx] = on;
   digitalWrite(RELAY_PIN[idx], on ? RELAY_ON : RELAY_OFF);
-  
-  // Debug output untuk Serial Port (Sangat krusial untuk pengecekan fisik!)
-  Serial.print("[RELAY] Pin ");
-  Serial.print(RELAY_PIN[idx]);
-  Serial.print(" diatur ke: ");
-  Serial.println(on ? "ON (Tingkat Tegangan LOW - Ground)" : "OFF (Tingkat Tegangan HIGH - VCC)");
 }
 
 void allOff() {
@@ -86,10 +83,86 @@ void allOff() {
 }
 
 // ============================================================
+//   NOTIFIKASI ONLINE / OFFLINE
+// ============================================================
+String onlineMsg() {
+  String ip = WiFi.localIP().toString();
+  String m  = "🟢 *ESP32 ONLINE!*\n";
+  m += "━━━━━━━━━━━━━━━━━━\n";
+  m += "📡 IP Address : `" + ip + "`\n";
+  m += "🌐 Web UI     : `http://" + ip + "`\n\n";
+  m += "━━━ 🔌 *Relay Manual* ━━━\n";
+  m += "/relay1\\_on  /relay1\\_off\n";
+  m += "/relay2\\_on  /relay2\\_off\n";
+  m += "/relay3\\_on  /relay3\\_off\n";
+  m += "/relay4\\_on  /relay4\\_off\n";
+  m += "/all\\_on  —  /all\\_off\n\n";
+  m += "━━━ 🔁 *Sequence (loop)* ━━━\n";
+  m += "/seq1 — Maju   : 1 → 2 → 3 → 4\n";
+  m += "/seq2 — Mundur : 4 → 3 → 2 → 1\n";
+  m += "/stop\\_seq — Hentikan sequence\n\n";
+  m += "━━━ 📊 *Monitor* ━━━\n";
+  m += "/state  — Status relay\n";
+  m += "/sensor — Suhu & kelembaban\n";
+  return m;
+}
+
+String offlineMsg() {
+  return "🔴 *ESP32 OFFLINE!*\n━━━━━━━━━━━━━━━━━━\n⚠️ Koneksi WiFi terputus.\nMenunggu reconnect...";
+}
+
+// Kirim notifikasi dengan retry 3x jika gagal
+bool sendNotifWithRetry(String msg, int maxRetry = 3) {
+  for (int i = 0; i < maxRetry; i++) {
+    if (bot.sendMessage(CHAT_ID, msg, "Markdown")) {
+      return true;
+    }
+    delay(1000);
+  }
+  return false;
+}
+
+// ============================================================
+//   WIFI RECONNECT HANDLER (dipanggil di loop)
+// ============================================================
+void handleWifiReconnect() {
+  if (millis() - lastWifiCheck < WIFI_CHECK_INTERVAL) return;
+  lastWifiCheck = millis();
+
+  bool isConnected = (WiFi.status() == WL_CONNECTED);
+
+  if (isConnected && !wifiWasConnected) {
+    // === Baru saja reconnect / boot pertama ===
+    wifiWasConnected = true;
+    Serial.println("✅ WiFi reconnected! IP: " + WiFi.localIP().toString());
+
+    // Kirim notifikasi online + daftar command
+    sendNotifWithRetry(onlineMsg());
+
+  } else if (!isConnected && wifiWasConnected) {
+    // === Baru saja disconnect ===
+    wifiWasConnected = false;
+    Serial.println("❌ WiFi disconnected!");
+
+    // Coba kirim notif offline (mungkin gagal jika WiFi benar-benar putus)
+    // Tapi tetap dicoba karena bisa saja masih ada sisa koneksi sesaat
+    sendNotifWithRetry(offlineMsg(), 1);
+
+    // Mulai reconnect
+    WiFi.disconnect();
+    WiFi.begin(ssid, password);
+    Serial.println("🔄 Mencoba reconnect WiFi...");
+  }
+
+  if (!isConnected) {
+    Serial.println("⏳ Menunggu WiFi...");
+  }
+}
+
+// ============================================================
 //   HTTP REST API HANDLERS (With CORS enabled!)
 // ============================================================
 void sendCORSHeaders() {
-  lastWebServerActive = millis();
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   server.sendHeader("Access-Control-Allow-Headers", "*");
@@ -134,14 +207,9 @@ void handleGetState() {
 
 void handleRelayControl() {
   sendCORSHeaders();
-  String relayNum = server.arg("relay");  // 1, 2, 3, 4
-  String state = server.arg("state");      // on, off
+  String relayNum = server.arg("relay");
+  String state = server.arg("state");
   
-  Serial.print("[REST API] Menerima kontrol - Relay: ");
-  Serial.print(relayNum);
-  Serial.print(", Keadaan: ");
-  Serial.println(state);
-
   int rIdx = relayNum.toInt() - 1;
   if (rIdx >= 0 && rIdx < 4) {
     bool on = (state == "on");
@@ -164,9 +232,6 @@ void handleAllRelays() {
   String state = server.arg("state");
   bool on = (state == "on");
   
-  Serial.print("[REST API] Menerima kontrol - Semua Relay set: ");
-  Serial.println(state);
-
   for(int i=0; i<4; i++) {
     setRelay(i, on);
   }
@@ -181,13 +246,10 @@ void handleAllRelays() {
 
 void handleSeqControl() {
   sendCORSHeaders();
-  String command = server.arg("command"); // start, stop
-  String variant = server.arg("variant"); // 1, 2
-  String delayVal = server.arg("delay");  // 50-500
+  String command = server.arg("command");
+  String variant = server.arg("variant");
+  String delayVal = server.arg("delay");
   
-  Serial.print("[REST API] Menerima kontrol - Sequence Command: ");
-  Serial.println(command);
-
   if (command == "stop") {
     seqState = 0;
     allOff();
@@ -275,7 +337,7 @@ void handleNewMessages(int n) {
     String text = bot.messages[i].text;
     String name = bot.messages[i].from_name;
     text.trim();
-    Serial.println("Telegram MSG: " + text);
+    Serial.println("MSG: " + text);
 
     if (text == "/stop_seq") {
       seqState = 0; allOff();
@@ -383,9 +445,6 @@ void tickSequence() {
 // ============================================================
 void setup() {
   Serial.begin(115200);
-  delay(100);
-  Serial.println("\n--- [IoT NEXUS SYSTEM STARTING] ---");
-
   for (int i = 0; i < 4; i++) {
     pinMode(RELAY_PIN[i], OUTPUT);
     digitalWrite(RELAY_PIN[i], RELAY_OFF);
@@ -402,45 +461,42 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
 
-  Serial.print("Connecting to WiFi: ");
-  Serial.println(ssid);
-  while (WiFi.status() != WL_CONNECTED) { 
-    delay(500); 
-    Serial.print("."); 
-  }
-  Serial.println("\n✅ WiFi Terhubung!");
-  Serial.print("🌐 Alamat IP ESP: ");
-  Serial.println(WiFi.localIP());
+  Serial.print("Connecting WiFi");
+  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print("."); }
+  Serial.println("\n✅ IP: " + WiFi.localIP().toString());
 
-  // --------------------------------------------------------
-  // DAFTARKAN WEB ROUTE API UNTUK KONTROL WEB INTERFACE
-  // --------------------------------------------------------
-  server.on("/state", HTTP_GET, handleGetState);
-  server.on("/control", HTTP_GET, handleRelayControl);
-  server.on("/all", HTTP_GET, handleAllRelays);
-  server.on("/sequence", HTTP_GET, handleSeqControl);
-  
-  // CORS Preflight routing
-  server.on("/state", HTTP_OPTIONS, handleOptions);
-  server.on("/control", HTTP_OPTIONS, handleOptions);
-  server.on("/all", HTTP_OPTIONS, handleOptions);
+  // ── Kirim Notifikasi ONLINE saat boot pertama ──────────────
+  wifiWasConnected = true;
+  sendNotifWithRetry(onlineMsg());
+  Serial.println("📨 Notifikasi ONLINE terkirim!");
+
+  // ── Daftarkan route Web API ────────────────────────────────
+  server.on("/state",    HTTP_GET,     handleGetState);
+  server.on("/control",  HTTP_GET,     handleRelayControl);
+  server.on("/all",      HTTP_GET,     handleAllRelays);
+  server.on("/sequence", HTTP_GET,     handleSeqControl);
+  server.on("/state",    HTTP_OPTIONS, handleOptions);
+  server.on("/control",  HTTP_OPTIONS, handleOptions);
+  server.on("/all",      HTTP_OPTIONS, handleOptions);
   server.on("/sequence", HTTP_OPTIONS, handleOptions);
 
   server.begin();
-  Serial.println("🌐 Web HTTP Server Aktif di Port 80!");
+  Serial.println("🌐 Web HTTP Server Started!");
 }
 
 void loop() {
-  tickSequence();     // Engine Sequence
-  server.handleClient(); // Web Server listener
+  tickSequence();
+  server.handleClient();
 
-  // Telegram bot updates
-  if (millis() - lastWebServerActive > 8000) {
+  // ── Pantau status WiFi & kirim notif jika berubah ─────────
+  handleWifiReconnect();
+
+  if (WiFi.status() == WL_CONNECTED) {
     if (millis() > lastBotRan + BOT_DELAY) {
       int n = bot.getUpdates(bot.last_message_received + 1);
-      while (n) { 
-        handleNewMessages(n); 
-        n = bot.getUpdates(bot.last_message_received + 1); 
+      while (n) {
+        handleNewMessages(n);
+        n = bot.getUpdates(bot.last_message_received + 1);
       }
       lastBotRan = millis();
     }
