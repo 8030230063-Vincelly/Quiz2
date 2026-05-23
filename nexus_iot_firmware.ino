@@ -1,10 +1,4 @@
-import React from 'react';
-import { Terminal, Copy, Check, ShieldAlert, Cpu, Lightbulb, Wifi } from 'lucide-react';
-
-export default function ArduinoCodeGuide() {
-  const [copied, setCopied] = React.useState(false);
-
-  const arduinoCode = `/*
+/*
   ====================================================================
   ESP32/ESP8266 - Telegram Bot + HTTP Server (CORS & Direct Web API)
   ====================================================================
@@ -25,19 +19,20 @@ export default function ArduinoCodeGuide() {
 #include <DHT.h>
 
 // ================== CONFIG WIFI & CREDENTIALS ==================
+// Silakan sesuaikan nama WiFi, sandi, serta token Telegram Anda di sini:
 const char* ssid     = "Kocakk";
 const char* password = "11223344";
 #define BOTtoken "8824526426:AAF7qQHElLDsfHkv0bY_cJDgsv33YGxG73U"
 #define CHAT_ID  "8895326060"
 
-#ifdef ESP32
-  const int RELAY_PIN[4] = {5, 19, 18, 23}; // Pin GPIO ESP32 (D5, D19, D18, D23)
-#else
-  const int RELAY_PIN[4] = {5, 4, 14, 12};   // Pin GPIO ESP8266 (D1, D2, D5, D6)
-#endif
+// ================== PIN MAPPING & ACTIVATION ==================
+// Urutan Relay: Lampu 1, Lampu 2, Lampu 3 (Kipas), Lampu 4 (Exhaust)
+const int RELAY_PIN[4] = {5, 19, 18, 23}; 
 #define DHTPIN  4
 #define DHTTYPE DHT11
 
+// Konfigurasi Trigger Relay (Active-LOW vs Active-HIGH)
+// Modul relay Arduino rata-rata bertipe Active-LOW (LOW = ON, HIGH = OFF)
 #define RELAY_ON  LOW
 #define RELAY_OFF HIGH
 
@@ -78,6 +73,12 @@ const int SEQ2[4] = {3, 2, 1, 0};  // 4→3→2→1
 void setRelay(int idx, bool on) {
   relayState[idx] = on;
   digitalWrite(RELAY_PIN[idx], on ? RELAY_ON : RELAY_OFF);
+  
+  // Debug output untuk Serial Port (Sangat krusial untuk pengecekan fisik!)
+  Serial.print("[RELAY] Pin ");
+  Serial.print(RELAY_PIN[idx]);
+  Serial.print(" diatur ke: ");
+  Serial.println(on ? "ON (Tingkat Tegangan LOW - Ground)" : "OFF (Tingkat Tegangan HIGH - VCC)");
 }
 
 void allOff() {
@@ -102,7 +103,6 @@ void handleOptions() {
 void handleGetState() {
   sendCORSHeaders();
   
-  // Membaca sensor terkini untuk dikirim bersama status relay
   float h = dht.readHumidity();
   float t = dht.readTemperature();
   if (isnan(h)) h = 0;
@@ -137,6 +137,11 @@ void handleRelayControl() {
   String relayNum = server.arg("relay");  // 1, 2, 3, 4
   String state = server.arg("state");      // on, off
   
+  Serial.print("[REST API] Menerima kontrol - Relay: ");
+  Serial.print(relayNum);
+  Serial.print(", Keadaan: ");
+  Serial.println(state);
+
   int rIdx = relayNum.toInt() - 1;
   if (rIdx >= 0 && rIdx < 4) {
     bool on = (state == "on");
@@ -150,7 +155,7 @@ void handleRelayControl() {
     serializeJson(doc, out);
     server.send(200, "application/json", out);
   } else {
-    server.send(400, "application/json", "{\\"status\\":\\"error\\",\\"message\\":\\"Relay index invalid\\"}");
+    server.send(400, "application/json", "{\"status\":\"error\",\"message\":\"Relay index invalid\"}");
   }
 }
 
@@ -159,6 +164,9 @@ void handleAllRelays() {
   String state = server.arg("state");
   bool on = (state == "on");
   
+  Serial.print("[REST API] Menerima kontrol - Semua Relay set: ");
+  Serial.println(state);
+
   for(int i=0; i<4; i++) {
     setRelay(i, on);
   }
@@ -177,10 +185,13 @@ void handleSeqControl() {
   String variant = server.arg("variant"); // 1, 2
   String delayVal = server.arg("delay");  // 50-500
   
+  Serial.print("[REST API] Menerima kontrol - Sequence Command: ");
+  Serial.println(command);
+
   if (command == "stop") {
     seqState = 0;
     allOff();
-    server.send(200, "application/json", "{\\"status\\":\\"success\\",\\"sequence\\":\\"stopped\\"}");
+    server.send(200, "application/json", "{\"status\":\"success\",\"sequence\":\"stopped\"}");
     return;
   }
   
@@ -207,18 +218,18 @@ void handleSeqControl() {
       return;
     }
   }
-  server.send(400, "application/json", "{\\"status\\":\\"error\\",\\"message\\":\\"Invalid parameters\\"}");
+  server.send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid parameters\"}");
 }
 
 // ============================================================
 //   TELEGRAM BOT MESSAGE HANDLER
 // ============================================================
 String stateMsg() {
-  String m = "📋 *Status Relay:*\\n";
+  String m = "📋 *Status Relay:*\n";
   for (int i = 0; i < 4; i++) {
     m += "🔌 Relay " + String(i+1) + ": ";
     m += relayState[i] ? "✅ ON" : "❌ OFF";
-    m += "\\n";
+    m += "\n";
   }
   return m;
 }
@@ -228,28 +239,28 @@ String dhtMsg() {
   float t = dht.readTemperature();
   if (isnan(h) || isnan(t))
     return "⚠️ Gagal membaca DHT11!";
-  String m  = "🌡️ *Sensor DHT11:*\\n";
-  m += "🌡️ Suhu       : " + String(t, 1) + " °C\\n";
-  m += "💧 Kelembaban : " + String(h, 1) + " %\\n";
+  String m  = "🌡️ *Sensor DHT11:*\n";
+  m += "🌡️ Suhu       : " + String(t, 1) + " °C\n";
+  m += "💧 Kelembaban : " + String(h, 1) + " %\n";
   m += "🥵 Heat Index : " + String(dht.computeHeatIndex(t,h,false), 1) + " °C";
   return m;
 }
 
 String menuMsg(String name) {
-  String m = "👋 Halo, *" + name + "*!\\n\\n";
-  m += "━━━ 🔌 *Relay Manual* ━━━\\n";
-  m += "/relay1\\_on  /relay1\\_off\\n";
-  m += "/relay2\\_on  /relay2\\_off\\n";
-  m += "/relay3\\_on  /relay3\\_off\\n";
-  m += "/relay4\\_on  /relay4\\_off\\n";
-  m += "/all\\_on  —  /all\\_off\\n\\n";
-  m += "━━━ 🔁 *Sequence (loop)* ━━━\\n";
-  m += "/seq1 — Maju   : 1 → 2 → 3 → 4\\n";
-  m += "/seq2 — Mundur : 4 → 3 → 2 → 1\\n";
-  m += "/stop\\_seq — Hentikan sequence\\n\\n";
-  m += "━━━ 📊 *Monitor* ━━━\\n";
-  m += "/state  — Status relay\\n";
-  m += "/sensor — Suhu & kelembaban\\n";
+  String m = "👋 Halo, *" + name + "*!\n\n";
+  m += "━━━ 🔌 *Relay Manual* ━━━\n";
+  m += "/relay1\\_on  /relay1\\_off\n";
+  m += "/relay2\\_on  /relay2\\_off\n";
+  m += "/relay3\\_on  /relay3\\_off\n";
+  m += "/relay4\\_on  /relay4\\_off\n";
+  m += "/all\\_on  —  /all\\_off\n\n";
+  m += "━━━ 🔁 *Sequence (loop)* ━━━\n";
+  m += "/seq1 — Maju   : 1 → 2 → 3 → 4\n";
+  m += "/seq2 — Mundur : 4 → 3 → 2 → 1\n";
+  m += "/stop\\_seq — Hentikan sequence\n\n";
+  m += "━━━ 📊 *Monitor* ━━━\n";
+  m += "/state  — Status relay\n";
+  m += "/sensor — Suhu & kelembaban\n";
   return m;
 }
 
@@ -264,7 +275,7 @@ void handleNewMessages(int n) {
     String text = bot.messages[i].text;
     String name = bot.messages[i].from_name;
     text.trim();
-    Serial.println("MSG: " + text);
+    Serial.println("Telegram MSG: " + text);
 
     if (text == "/stop_seq") {
       seqState = 0; allOff();
@@ -282,16 +293,16 @@ void handleNewMessages(int n) {
         seqState   = 2;
         allOff();
 
-        String m = "🚀 *Sequence " + String(seqVariant) + " dimulai!*\\n";
+        String m = "🚀 *Sequence " + String(seqVariant) + " dimulai!*\n";
         m += (seqVariant == 1)
-          ? "📋 Urutan : 1 → 2 → 3 → 4 ↩️\\n"
-          : "📋 Urutan : 4 → 3 → 2 → 1 ↩️\\n";
-        m += "⏱️ Jeda   : " + String(seqDelay) + " ms\\n";
-        m += "🔁 Mode   : Loop terus\\n\\n";
+          ? "📋 Urutan : 1 → 2 → 3 → 4 ↩️\n"
+          : "📋 Urutan : 4 → 3 → 2 → 1 ↩️\n";
+        m += "⏱️ Jeda   : " + String(seqDelay) + " ms\n";
+        m += "🔁 Mode   : Loop terus\n\n";
         m += "_Kirim /stop\\_seq untuk berhenti._";
         bot.sendMessage(chat_id, m, "Markdown");
       } else {
-        bot.sendMessage(chat_id, "⚠️ Masukkan angka antara *50* sampai *500* ms.\\nContoh: \`150\`", "Markdown");
+        bot.sendMessage(chat_id, "⚠️ Masukkan angka antara *50* sampai *500* ms.\nContoh: `150`", "Markdown");
       }
       continue;
     }
@@ -303,18 +314,18 @@ void handleNewMessages(int n) {
 
     else if (text == "/seq1" || text == "/seq2") {
       if (seqState == 2) {
-        bot.sendMessage(chat_id, "⚠️ Sequence sedang berjalan!\\nKirim /stop\\_seq dulu.", "Markdown");
+        bot.sendMessage(chat_id, "⚠️ Sequence sedang berjalan!\nKirim /stop\\_seq dulu.", "Markdown");
         continue;
       }
       seqVariant = (text == "/seq1") ? 1 : 2;
       seqState   = 1;
-      String m = "🔁 *Sequence " + String(seqVariant) + "*\\n";
+      String m = "🔁 *Sequence " + String(seqVariant) + "*\n";
       m += (seqVariant == 1)
-        ? "📋 Urutan: 1 → 2 → 3 → 4 ↩️\\n\\n"
-        : "📋 Urutan: 4 → 3 → 2 → 1 ↩️\\n\\n";
-      m += "⏱️ Masukkan jeda antar relay (ms):\\n";
-      m += "Min: \`50\` ms  —  Max: \`500\` ms\\n";
-      m += "Contoh: \`100\`";
+        ? "📋 Urutan: 1 → 2 → 3 → 4 ↩️\n\n"
+        : "📋 Urutan: 4 → 3 → 2 → 1 ↩️\n\n";
+      m += "⏱️ Masukkan jeda antar relay (ms):\n";
+      m += "Min: `50` ms  —  Max: `500` ms\n";
+      m += "Contoh: `100`";
       bot.sendMessage(chat_id, m, "Markdown");
     }
 
@@ -372,6 +383,9 @@ void tickSequence() {
 // ============================================================
 void setup() {
   Serial.begin(115200);
+  delay(100);
+  Serial.println("\n--- [IoT NEXUS SYSTEM STARTING] ---");
+
   for (int i = 0; i < 4; i++) {
     pinMode(RELAY_PIN[i], OUTPUT);
     digitalWrite(RELAY_PIN[i], RELAY_OFF);
@@ -388,9 +402,15 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
 
-  Serial.print("Connecting WiFi");
-  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print("."); }
-  Serial.println("\\n✅ IP: " + WiFi.localIP().toString());
+  Serial.print("Connecting to WiFi: ");
+  Serial.println(ssid);
+  while (WiFi.status() != WL_CONNECTED) { 
+    delay(500); 
+    Serial.print("."); 
+  }
+  Serial.println("\n✅ WiFi Terhubung!");
+  Serial.print("🌐 Alamat IP ESP: ");
+  Serial.println(WiFi.localIP());
 
   // --------------------------------------------------------
   // DAFTARKAN WEB ROUTE API UNTUK KONTROL WEB INTERFACE
@@ -407,15 +427,14 @@ void setup() {
   server.on("/sequence", HTTP_OPTIONS, handleOptions);
 
   server.begin();
-  Serial.println("🌐 Web HTTP Server Started!");
+  Serial.println("🌐 Web HTTP Server Aktif di Port 80!");
 }
 
 void loop() {
   tickSequence();     // Engine Sequence
   server.handleClient(); // Web Server listener
 
-  // Hanya jalankan pembaruan Telegram Bot jikalau tidak ada aktivitas REST API Web lokal dalam 8 detik terakhir.
-  // Ini menghindari overhead koneksi SSL Telegram yang memblokir respon real-time panel GUI Web!
+  // Telegram bot updates
   if (millis() - lastWebServerActive > 8000) {
     if (millis() > lastBotRan + BOT_DELAY) {
       int n = bot.getUpdates(bot.last_message_received + 1);
@@ -426,70 +445,4 @@ void loop() {
       lastBotRan = millis();
     }
   }
-}`;
-
-  const copyCode = () => {
-    navigator.clipboard.writeText(arduinoCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-xl space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h3 className="text-slate-550 font-bold uppercase tracking-[0.2em] text-xs">
-            Dokumentasi & Firmware ESP32/ESP8266
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">
-            Gunakan file program baru dibawah untuk disalin ke board agar mendukung API Direct IP sekaligus Telegram Bot!
-          </p>
-        </div>
-
-        <button
-          onClick={copyCode}
-          className="bg-slate-100 hover:bg-white text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-all flex items-center gap-2 cursor-pointer shadow-md"
-        >
-          {copied ? (
-            <>
-              <Check className="h-4 w-4" />
-              Tersalin!
-            </>
-          ) : (
-            <>
-              <Copy className="h-4 w-4" />
-              Salin Kode Arduino
-            </>
-          )}
-        </button>
-      </div>
-
-      <div className="p-5 bg-cyan-500/10 border border-cyan-500/20 rounded-2xl space-y-3">
-        <h4 className="text-xs font-bold text-cyan-400 flex items-center gap-2 uppercase tracking-wide">
-          <Cpu className="h-4 w-4" />
-          Apa yang Baru Pada Firmware Ini?
-        </h4>
-        <ul className="text-xs text-slate-300 space-y-2.5 list-disc pl-4 font-sans leading-relaxed">
-          <li>
-            <strong>Server REST API Terintegrasi</strong>: Berjalan di Port 80 secara simultan dengan Telegram Bot API.
-          </li>
-          <li>
-            <strong>Dukungan CORS Penuh</strong>: Menambahkan header <code className="text-cyan-400 font-mono">Access-Control-Allow-Origin</code> agar browser tidak memblokir fetch langsung dari panel GUI web interface ini.
-          </li>
-          <li>
-            <strong>Kemudahan Kontrol Super Responsif</strong>: Mengontrol Relay dan membaca status sensor DHT11 dilakukan di dalam jaringan Wi-Fi lokal anda tanpa mampir ke peladen luar negeri (Telegram), menghasilkan delay instan &lt; 50ms!
-          </li>
-        </ul>
-      </div>
-
-      <div className="relative">
-        <div className="absolute top-3 right-3 z-10 text-[10px] font-mono text-cyan-400 bg-slate-950 px-2.5 py-1 rounded border border-cyan-500/20 uppercase tracking-wider font-bold">
-          Arduino C++
-        </div>
-        <pre className="p-5 bg-slate-950 rounded-2xl border border-slate-850 text-[11px] font-mono text-slate-300 overflow-x-auto max-h-96 leading-relaxed select-all">
-          {arduinoCode}
-        </pre>
-      </div>
-    </div>
-  );
 }

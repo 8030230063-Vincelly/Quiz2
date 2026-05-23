@@ -4,7 +4,6 @@ import EspConfig from './components/EspConfig';
 import RelayControl from './components/RelayControl';
 import SensorChart from './components/SensorChart';
 import VoiceCommand from './components/VoiceCommand';
-import ArduinoCodeGuide from './components/ArduinoCodeGuide';
 import { Cpu, Wifi, HelpCircle, FileText, Database, Radio, ListFilter, Play, Volume2, Clock, Trash2, ShieldAlert } from 'lucide-react';
 
 const INITIAL_RELAYS: RelayState = {
@@ -456,8 +455,6 @@ export default function App() {
               currentReading={currentSensor} 
               history={sensorHistory} 
             />
-
-            <ArduinoCodeGuide />
           </div>
 
           {/* RIGHT 4 COLUMNS: Side Logs & Voice Control */}
