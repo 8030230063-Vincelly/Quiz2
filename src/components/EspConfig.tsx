@@ -1,0 +1,213 @@
+import React from 'react';
+import { ConnectionConfig, AppLog } from '../types';
+import { Wifi, WifiOff, Globe, Server, CheckCircle2, AlertTriangle, Play } from 'lucide-react';
+
+interface EspConfigProps {
+  config: ConnectionConfig;
+  onChange: (newConfig: ConnectionConfig) => void;
+  onAddLog: (log: Omit<AppLog, 'id' | 'timestamp'>) => void;
+}
+
+export default function EspConfig({ config, onChange, onAddLog }: EspConfigProps) {
+  const [testing, setTesting] = React.useState(false);
+
+  const testConnection = async () => {
+    setTesting(true);
+    onAddLog({
+      type: 'info',
+      message: `Menguji koneksi ke tingkat IP ESP32: ${config.ipAddress}...`
+    });
+
+    try {
+      // We will perform a fetch with a low timeout
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+      // We append a simple standard endpoint block
+      const response = await fetch(`${config.ipAddress}/state`, {
+        signal: controller.signal,
+        mode: 'cors'
+      });
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        onChange({ ...config, status: 'connected', lastError: undefined });
+        onAddLog({
+          type: 'success',
+          message: `Berhasil terhubung ke ESP32 secara langsung di ${config.ipAddress}!`
+        });
+      } else {
+        throw new Error(`Koneksi HTTP ditolak dengan status: ${response.status}`);
+      }
+    } catch (err: any) {
+      const errMsg = err.name === 'AbortError' ? 'Koneksi Timeout (ESP32 tidak merespon)' : err.message;
+      onChange({ ...config, status: 'error', lastError: errMsg });
+      onAddLog({
+        type: 'warning',
+        message: `Gagal Direct IP: ${errMsg}. Beralih ke Mode Simulator.`
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleIpToggle = (checked: boolean) => {
+    onChange({ ...config, useDirectIp: checked });
+    onAddLog({
+      type: 'info',
+      message: checked 
+        ? `Mode Akses Langsung (Direct IP) diaktifkan.` 
+        : `Mode Simulator diaktifkan (Kontrol virtual offline).`
+    });
+  };
+
+  return (
+    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+        <div>
+          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <Server className="h-5 w-5 text-cyan-400" />
+            KONFIGURASI KONEKSI ESP32
+          </h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Gunakan Direct IP untuk koneksi lokal berkecepatan tinggi tanpa latency internet Telegram.
+          </p>
+        </div>
+
+        {/* Mode Toggle with premium cyan accents */}
+        <div className="flex items-center bg-slate-950 p-1.5 rounded-xl border border-slate-850 self-start md:self-auto">
+          <button
+            onClick={() => handleIpToggle(false)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 flex items-center gap-2 ${
+              !config.useDirectIp
+                ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/10'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Globe className="h-3.5 w-3.5" />
+            VIRTUAL SIMULATOR
+          </button>
+          <button
+            onClick={() => handleIpToggle(true)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-200 flex items-center gap-2 ${
+              config.useDirectIp
+                ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/10'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Wifi className="h-3.5 w-3.5" />
+            DIRECT IP (LOW DELAY)
+          </button>
+        </div>
+      </div>
+
+      {config.useDirectIp && (
+        <div className="space-y-4 animate-in fade-in duration-300">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-mono text-slate-400 mb-1.5">Alamat IP ESP32 (dengan Protokol)</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="Contoh: http://192.168.1.100"
+                  value={config.ipAddress}
+                  onChange={(e) => onChange({ ...config, ipAddress: e.target.value, status: 'idle' })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-slate-200 font-mono text-sm focus:outline-none focus:border-blue-500 transition-colors"
+                />
+                <span className="absolute right-3 top-3 text-xs text-slate-500 font-mono">
+                  Port: 80
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-end">
+              <button
+                onClick={testConnection}
+                disabled={testing || !config.ipAddress}
+                className="w-full bg-slate-800 hover:bg-slate-700 disabled:bg-slate-900 disabled:text-slate-600 text-slate-200 font-medium py-2.5 px-4 rounded-xl border border-slate-700 hover:border-slate-600 active:bg-slate-800 transition-all text-sm flex items-center justify-center gap-2"
+              >
+                {testing ? (
+                  <>
+                    <div className="animate-spin rounded-full h-4 w-4 border-2 border-slate-300 border-t-transparent" />
+                    Menguji...
+                  </>
+                ) : (
+                  <>
+                    <Wifi className="h-4 w-4 text-emerald-400" />
+                    Uji Hubungan IP
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Connection Status Indicator */}
+          <div className="p-3.5 rounded-xl border flex items-start gap-3 bg-slate-950/60 border-slate-800">
+            {config.status === 'connected' && (
+              <>
+                <CheckCircle2 className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-200">Terbuka Langsung ke ESP32</h4>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Semua perintah kontrol dan sensor dibaca real-time langsung ke alamat lokal <code className="text-emerald-400 font-mono">{config.ipAddress}</code>. Kecepatan transmisi maksimal (delay &lt; 50ms).
+                  </p>
+                </div>
+              </>
+            )}
+
+            {config.status === 'idle' && (
+              <>
+                <Wifi className="h-5 w-5 text-slate-500 shrink-0 mt-0.5 animate-pulse" />
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-300">Konfigurasi Belum Diuji</h4>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Masukkan IP ESP32 diatas dan klik tombol "Uji Hubungan IP". Jika belum terhubung, antarmuka akan menjalankan Simulator virtual secara otomatis.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {config.status === 'testing' && (
+              <>
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-blue-400 border-t-transparent shrink-0 mt-1" />
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-300">Sedang Mengirim Sinyal Uji...</h4>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Memanggil route HTTP <code className="text-slate-300 font-mono">/state</code> pada alamat host tujuan Anda. Harap pastikan ESP32 Anda telah terprogram dengan CORS diaktifkan.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {config.status === 'error' && (
+              <>
+                <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+                <div className="flex-1">
+                  <h4 className="text-xs font-semibold text-amber-400">Gagal Tersambung (Mode Simulator Aktif)</h4>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Kendala: <span className="text-amber-100 font-mono text-[11px]">{config.lastError || "Device Offline"}</span>. 
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Silakan periksa apakah laptop/HP Anda berada dalam **satu jaringan WiFi** yang sama dengan ESP32 (<code className="text-slate-300">"Kocakk"</code>), atau gunakan kode Arduino di bawah yang sudah mendukung Access-Control CORS.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!config.useDirectIp && (
+        <div className="p-4 bg-slate-950/60 border border-slate-800 rounded-xl flex items-start gap-3">
+          <Globe className="h-5 w-5 text-blue-400 shrink-0 mt-0.5 animate-pulse" />
+          <div>
+            <h4 className="text-xs font-semibold text-slate-200">Mode Simulator Virtual Aktif</h4>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Sistem beroperasi sepenuhnya secara virtual. Anda dapat menguji seluruh fungsi Relay, logika Sequence maju/mundur, respons suara, grafik sensor DHT11, dan menu log visual tanpa perangkat keras fisik!
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

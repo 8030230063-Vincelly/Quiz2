@@ -1,0 +1,6 @@
+{
+  "name": "ESP32 Relay & DHT11 Controller",
+  "description": "Web interface for ESP32 IoT control featuring 4 relay controls, DHT11 real-time monitoring graph, Indonesian voice command recognition, and Direct IP connection mode.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
