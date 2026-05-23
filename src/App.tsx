@@ -34,10 +34,14 @@ export default function App() {
   // 1. CONFIG STATE
   const [config, setConfig] = React.useState<ConnectionConfig>(() => {
     const saved = localStorage.getItem('esp_connection_cfg');
-    return saved ? JSON.parse(saved) : {
-      ipAddress: 'http://192.168.1.100',
-      useDirectIp: false,
-      status: 'idle'
+    const parsed = saved ? JSON.parse(saved) : {};
+    return {
+      ipAddress: parsed.ipAddress || 'http://192.168.1.100',
+      useDirectIp: parsed.useDirectIp || false,
+      status: parsed.status || 'idle',
+      telegramToken: parsed.telegramToken || '8824526426:AAF7qQHElLDsfHkv0bY_cJDgsv33YGxG73U',
+      telegramChatId: parsed.telegramChatId || '8895326060',
+      telegramNotificationsEnabled: parsed.telegramNotificationsEnabled !== undefined ? parsed.telegramNotificationsEnabled : true
     };
   });
 
@@ -86,6 +90,36 @@ export default function App() {
     };
     setLogs(prev => [newLog, ...prev].slice(0, 50)); // Keep last 50
   }, []);
+
+  // Telegram Notification Sender
+  const sendTelegramNotification = React.useCallback(async (message: string) => {
+    if (config.telegramNotificationsEnabled === false) return;
+    const token = config.telegramToken || '8824526426:AAF7qQHElLDsfHkv0bY_cJDgsv33YGxG73U';
+    const chatId = config.telegramChatId || '8895326060';
+
+    try {
+      const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: message,
+          parse_mode: 'Markdown'
+        })
+      });
+
+      if (response.ok) {
+        addLog({ type: 'success', message: `Notifikasi Telegram berhasil dikirim!` });
+      } else {
+        const errorData = await response.json().catch(() => ({}));
+        addLog({ type: 'error', message: `Telegram API error: ${errorData.description || 'Gagal mengirim'}` });
+      }
+    } catch (err: any) {
+      addLog({ type: 'error', message: `Gagal mengirim notifikasi Telegram: ${err.message}` });
+    }
+  }, [config.telegramToken, config.telegramChatId, config.telegramNotificationsEnabled, addLog]);
 
   // Initialize logs & base history
   React.useEffect(() => {
@@ -258,10 +292,19 @@ export default function App() {
       return;
     }
 
+    const relayInfo = {
+      1: { name: 'Lampu Satu', pin: 'Pin 5' },
+      2: { name: 'Lampu Dua', pin: 'Pin 19' },
+      3: { name: 'Lampu Tiga', pin: 'Pin 18' },
+      4: { name: 'Lampu Empat', pin: 'Pin 23' }
+    }[id];
+
     addLog({ 
       type: 'info', 
-      message: `Mengubah Relay ${id} (${id === 1 ? 'Lampu 1' : id === 2 ? 'Lampu 2' : id === 3 ? 'Kipas' : 'Exhaust'}) menjadi [${target ? 'ON' : 'OFF'}]`
+      message: `Mengubah Relay ${id} (${relayInfo.name}) menjadi [${target ? 'ON' : 'OFF'}]`
     });
+
+    let successStr = '';
 
     if (config.useDirectIp && config.status === 'connected') {
       try {
@@ -271,17 +314,24 @@ export default function App() {
         if (response.ok) {
           setRelays(prev => ({ ...prev, [id]: target }));
           addLog({ type: 'success', message: `Relay ${id} diperbarui via Direct IP!` });
+          successStr = `🔌 *Dashboard (Web Direct):* ${target ? 'Menyalakan' : 'Mematikan'} ${relayInfo.name} (${relayInfo.pin})`;
         } else {
           throw new Error(`Device HTTP Error: ${response.status}`);
         }
       } catch (err: any) {
         addLog({ type: 'error', message: `Gagal kontrol via Direct IP: ${err.message}. Memicu virtual bypass.` });
         setRelays(prev => ({ ...prev, [id]: target }));
+        successStr = `⚠️ *Dashboard (Bypass):* ${target ? 'Menyalakan' : 'Mematikan'} ${relayInfo.name} (${relayInfo.pin})`;
       }
     } else {
       // Offline local update
       setRelays(prev => ({ ...prev, [id]: target }));
       addLog({ type: 'success', message: `Relay ${id} diperbarui (Simulasi)` });
+      successStr = `🤖 *Dashboard (Simulasi):* ${target ? 'Menyalakan' : 'Mematikan'} ${relayInfo.name} (${relayInfo.pin})`;
+    }
+
+    if (successStr) {
+      sendTelegramNotification(successStr);
     }
   };
 
@@ -293,6 +343,8 @@ export default function App() {
 
     addLog({ type: 'info', message: on ? 'Menyalakan semua relay sekaligus...' : 'Mematikan semua relay sekaligus...' });
 
+    let successStr = '';
+
     if (config.useDirectIp && config.status === 'connected') {
       try {
         const response = await fetch(`${normalizeIp(config.ipAddress)}/all?state=${on ? 'on' : 'off'}`, {
@@ -301,16 +353,23 @@ export default function App() {
         if (response.ok) {
           setRelays({ 1: on, 2: on, 3: on, 4: on });
           addLog({ type: 'success', message: `Seluruh relay diperbarui via Direct IP!` });
+          successStr = `${on ? '✅' : '❌'} *Dashboard (Web Direct):* ${on ? 'Menyalakan' : 'Mematikan'} Semua Lampu`;
         } else {
           throw new Error('Device response failed');
         }
       } catch (err: any) {
         addLog({ type: 'error', message: `Gagal direct IP: ${err.message}. Memicu virtual bypass.` });
         setRelays({ 1: on, 2: on, 3: on, 4: on });
+        successStr = `${on ? '✅' : '❌'} *Dashboard (Bypass):* ${on ? 'Menyalakan' : 'Mematikan'} Semua Lampu`;
       }
     } else {
       setRelays({ 1: on, 2: on, 3: on, 4: on });
       addLog({ type: 'success', message: on ? 'Semua relay ON (Simulasi)' : 'Semua relay OFF (Simulasi)' });
+      successStr = `🤖 *Dashboard (Simulasi):* ${on ? 'Menyalakan' : 'Mematikan'} Semua Lampu`;
+    }
+
+    if (successStr) {
+      sendTelegramNotification(successStr);
     }
   };
 
@@ -319,6 +378,8 @@ export default function App() {
       type: 'info', 
       message: `Memulai Sequence ${variant} dengan Jedaan ${delayMs}ms...` 
     });
+
+    let successStr = '';
 
     if (config.useDirectIp && config.status === 'connected') {
       try {
@@ -334,6 +395,7 @@ export default function App() {
             subStep: 0
           });
           addLog({ type: 'success', message: `Sequence ${variant} berhasil dimulai di modul ESP32!` });
+          successStr = `🔁 *Dashboard (Web Direct):* Memulai Sequence ${variant} (${variant === 1 ? '1→2→3→4' : '4→3→2→1'}) Jeda ${delayMs}ms`;
         } else {
           throw new Error('Gagal mengirim sequence');
         }
@@ -346,6 +408,7 @@ export default function App() {
           step: 0,
           subStep: 0
         });
+        successStr = `⚠️ *Dashboard (Bypass):* Memulai Sequence ${variant} (${variant === 1 ? '1→2→3→4' : '4→3→2→1'}) Jeda ${delayMs}ms`;
       }
     } else {
       setSequence({
@@ -356,12 +419,19 @@ export default function App() {
         subStep: 0
       });
       addLog({ type: 'success', message: `Sequence ${variant} lokal berjalan otomatis.` });
+      successStr = `🤖 *Dashboard (Simulasi):* Memulai Sequence ${variant} (${variant === 1 ? '1→2→3→4' : '4→3→2→1'}) Jeda ${delayMs}ms`;
+    }
+
+    if (successStr) {
+      sendTelegramNotification(successStr);
     }
   };
 
   const executeStopSequence = async () => {
     addLog({ type: 'info', message: 'Mengirim sinyal stop sequence...' });
     
+    let successStr = '';
+
     if (config.useDirectIp && config.status === 'connected') {
       try {
         const response = await fetch(`${normalizeIp(config.ipAddress)}/sequence?command=stop`, {
@@ -371,6 +441,7 @@ export default function App() {
           setSequence(INITIAL_SEQUENCE);
           setRelays(INITIAL_RELAYS);
           addLog({ type: 'success', message: 'Sequence dihentikan pada ESP32!' });
+          successStr = `⏹️ *Dashboard (Web Direct):* Menghentikan Sequence Relay (Semua Lampu OFF)`;
         } else {
           throw new Error('Gagal meghentikan di device');
         }
@@ -378,11 +449,17 @@ export default function App() {
         addLog({ type: 'error', message: `Gagal direct IP: ${err.message}. Memaksa reset lokal.` });
         setSequence(INITIAL_SEQUENCE);
         setRelays(INITIAL_RELAYS);
+        successStr = `⏹️ *Dashboard (Bypass):* Menghentikan Sequence Relay (Semua Lampu OFF)`;
       }
     } else {
       setSequence(INITIAL_SEQUENCE);
       setRelays(INITIAL_RELAYS);
       addLog({ type: 'success', message: 'Sequence dihentikan (Simulasi)' });
+      successStr = `🤖 *Dashboard (Simulasi):* Menghentikan Sequence Relay (Semua Lampu OFF)`;
+    }
+
+    if (successStr) {
+      sendTelegramNotification(successStr);
     }
   };
 

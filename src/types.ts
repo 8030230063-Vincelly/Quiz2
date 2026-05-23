@@ -25,6 +25,9 @@ export interface ConnectionConfig {
   useDirectIp: boolean;
   status: 'idle' | 'testing' | 'connected' | 'error';
   lastError?: string;
+  telegramToken?: string;
+  telegramChatId?: string;
+  telegramNotificationsEnabled?: boolean;
 }
 
 export interface AppLog {

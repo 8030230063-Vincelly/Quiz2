@@ -250,6 +250,58 @@ export default function EspConfig({ config, onChange, onAddLog }: EspConfigProps
           </div>
         </div>
       )}
+
+      {/* TELEGRAM NOTIFICATION SETTINGS */}
+      <div className="mt-6 pt-6 border-t border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+          <div className="flex items-center gap-2">
+            <span className="p-0.5 px-2 bg-sky-500/10 text-sky-400 font-mono text-[9px] uppercase font-bold tracking-wider rounded border border-sky-400/20">
+              Integrasi Bot
+            </span>
+            <h3 className="text-xs font-bold text-slate-200 uppercase tracking-widest font-mono">
+              Notifikasi Telegram Dashboard
+            </h3>
+          </div>
+
+          <label className="relative inline-flex items-center cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.telegramNotificationsEnabled !== false}
+              onChange={(e) => onChange({ ...config, telegramNotificationsEnabled: e.target.checked })}
+              className="sr-only peer"
+            />
+            <div className="w-10 h-5.5 bg-slate-950 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[3px] after:left-[2px] after:bg-slate-500 peer-checked:after:bg-cyan-400 after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-cyan-950/80 border border-slate-800"></div>
+            <span className="ml-3 text-xs font-semibold text-slate-400 select-none">
+              {config.telegramNotificationsEnabled !== false ? 'AKTIF' : 'NONAKTIF'}
+            </span>
+          </label>
+        </div>
+
+        {config.telegramNotificationsEnabled !== false && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in duration-300">
+            <div>
+              <label className="block text-[10px] uppercase font-mono tracking-wider text-slate-500 mb-1.5">Telegram Bot Token</label>
+              <input
+                type="text"
+                value={config.telegramToken || ''}
+                placeholder="Masukkan Bot Token"
+                onChange={(e) => onChange({ ...config, telegramToken: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-850 rounded-xl px-4 py-2.5 text-slate-300 font-mono text-xs focus:outline-none focus:border-cyan-500 transition-colors"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] uppercase font-mono tracking-wider text-slate-500 mb-1.5">Telegram Chat ID</label>
+              <input
+                type="text"
+                value={config.telegramChatId || ''}
+                placeholder="Masukkan Chat ID"
+                onChange={(e) => onChange({ ...config, telegramChatId: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-850 rounded-xl px-4 py-2.5 text-slate-300 font-mono text-xs focus:outline-none focus:border-cyan-500 transition-colors"
+              />
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
